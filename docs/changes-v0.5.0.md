@@ -75,6 +75,9 @@ OpenKodo OpenAI-compatible Chat Completions backend:
   tool, so live research uses the client-side Exa search tool (`EXA_API_KEY`);
   without it OpenKodo fails fast and the chain falls back to `opencode`
 - errors surface as `OpenKodoError`
+- the opencode fallback is constructed lazily, so machines without the
+  `opencode` binary can still build the default chain and fail over to
+  OpenRouter; CLI/server auto-install only runs if the fallback is reached
 
 The default backend chain is now `["openkodo", "opencode", "openrouter"]`
 across `Pipeline`, the CLI, and the server. `--ai-backend` defaults to

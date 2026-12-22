@@ -52,10 +52,33 @@ class TestOpenKodoBackend(unittest.TestCase):
         self.assertEqual(pipeline._ai_model, "deepseek-v4.1-flash-1214")
         self.assertEqual(
             [type(r).__name__ for r in pipeline._ai.researchers],
-            ["OpenKodoResearcher", "AIResearcher", "OpenRouterResearcher"],
+            ["OpenKodoResearcher", "_LazyResearcher", "OpenRouterResearcher"],
         )
-        self.assertEqual(pipeline._ai.researchers[0].mode, "openkodo")
-        self.assertEqual(pipeline._ai.researchers[2].mode, "openrouter")
+        self.assertEqual(
+            [r.mode for r in pipeline._ai.researchers],
+            ["openkodo", "process", "openrouter"],
+        )
+        self.assertFalse(pipeline._ai.researchers[1].initialized)
+
+    def test_opencode_fallback_construction_is_lazy(self):
+        from music_copyright_checker.errors import AIResearchError
+        from music_copyright_checker.models import LookupRequest, TrackCredits, TrackMetadata
+
+        pipeline = Pipeline(cache_enabled=False)
+        opencode = pipeline._ai.researchers[1]
+        request = LookupRequest(
+            source="file",
+            input_ref="x",
+            track=TrackMetadata(name="Song", artists=["Artist"]),
+            credits=TrackCredits(),
+        )
+        with patch(
+            "music_copyright_checker.pipeline.AIResearcher",
+            side_effect=AIResearchError("opencode binary not found"),
+        ):
+            with self.assertRaises(AIResearchError):
+                opencode.research(request)
+        self.assertFalse(opencode.initialized)
 
     def test_explicit_chain_override(self):
         pipeline = Pipeline(

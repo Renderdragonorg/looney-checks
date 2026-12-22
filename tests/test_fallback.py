@@ -179,7 +179,11 @@ class TestPipelineFallback(unittest.TestCase):
         self.assertIsInstance(pipeline._ai, FallbackResearcher)
         self.assertEqual(
             [type(r).__name__ for r in pipeline._ai.researchers],
-            ["OpenKodoResearcher", "AIResearcher", "OpenRouterResearcher"],
+            ["OpenKodoResearcher", "_LazyResearcher", "OpenRouterResearcher"],
+        )
+        self.assertEqual(
+            [r.mode for r in pipeline._ai.researchers],
+            ["openkodo", "process", "openrouter"],
         )
         self.assertEqual(pipeline._ai_model, "deepseek-v4.1-flash-1214")
 

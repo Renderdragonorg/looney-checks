@@ -302,6 +302,35 @@ def _guard_known_strict_labels(result: "CopyrightCheckResult") -> None:
             platform.enforcement_risk = _raise_risk(platform.enforcement_risk, "high")
 
 
+
+class _LazyResearcher:
+    """Defer constructing a fallback backend until the chain reaches it."""
+
+    def __init__(self, *, provider_label: str, mode: str, factory: Callable[[], Any]) -> None:
+        self.provider_label = provider_label
+        self._mode = mode
+        self._factory = factory
+        self._researcher: Optional[Any] = None
+
+    @property
+    def mode(self) -> str:
+        if self._researcher is not None:
+            try:
+                return self._researcher.mode
+            except Exception:  # pragma: no cover - defensive
+                pass
+        return self._mode
+
+    @property
+    def initialized(self) -> bool:
+        return self._researcher is not None
+
+    def research(self, request: LookupRequest) -> tuple[ResearchResult, Dict[str, Any]]:
+        if self._researcher is None:
+            self._researcher = self._factory()
+        return self._researcher.research(request)
+
+
 class Pipeline:
     """Wires together the Spotify/YouTube/file sources and the AI researcher."""
 
@@ -510,6 +539,17 @@ class Pipeline:
                 web_search=self._openai_compatible_web_search,
                 **shared,
             )
+        # Build the opencode fallback lazily so a machine without the
+        # opencode CLI can still construct the default chain and fail over to
+        # OpenRouter. This also avoids auto-installing opencode until the
+        # fallback is actually needed.
+        return _LazyResearcher(
+            provider_label="OpenCode",
+            mode="process",
+            factory=lambda: self._build_opencode_researcher(model or DEFAULT_OPENCODE_MODEL),
+        )
+
+    def _build_opencode_researcher(self, model: str) -> Any:
         if self._opencode_auto_install and self._opencode_server is None:
             from .bootstrap import ensure_opencode
 
@@ -517,7 +557,7 @@ class Pipeline:
         return AIResearcher(
             server=self._opencode_server,
             binary=self._opencode_binary,
-            model=model or DEFAULT_OPENCODE_MODEL,
+            model=model,
             auto_approve=self._opencode_auto_approve,
             timeout=self._opencode_timeout,
             username=self._opencode_username,
