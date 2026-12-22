@@ -108,4 +108,6 @@ python -m pytest -q
   `--ai-backend openrouter` / `Pipeline(ai_backend="openrouter")`.
 - If you do not want binaries to auto-download `opencode` when the fallback is
   reached, pass `--no-auto-install` and configure OpenRouter.
+- `spotapi` is now constrained to `>=0.1.0,<2`; spotapi 2.x removed the
+  `Song` import the Spotify source uses, which broke fresh installs and CI.
 - This remains research assistance, not legal advice.

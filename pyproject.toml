@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 dependencies = [
-    "spotapi>=0.1.0",
+    "spotapi>=0.1.0,<2",
     "mutagen>=1.47",
     "pymongo>=4.0",
     "redis>=5.0",
