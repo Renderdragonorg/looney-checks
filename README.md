@@ -39,18 +39,25 @@ Audio file ───┘
 3. **AI research** — `prompts.py` builds a prompt that hands the AI the
    normalized JSON and asks it to search multiple sources (MusicBrainz,
    ASCAP/BMI/PRS, label/publisher sites, Discogs, ...) for the real rights
-   holder and how to license the track, then reply with strict JSON. By default
-   this runs through `openrouter_researcher.py`, which calls the OpenRouter REST
-   API (`openrouter_client.py`) with the free model router (`openrouter/free`)
-   and OpenRouter's server-side `openrouter:web_search` tool for live research —
-   no local agent/browser process. Set `OPENROUTER_API_KEY` to enable it.
+   holder and how to license the track, plus platform-specific social-media
+   standards (YouTube/Shorts, TikTok, Instagram, Facebook), then reply with
+   strict JSON. The default backend chain is **OpenKodo** (primary) →
+   **opencode** (fallback) → **OpenRouter** (fallback):
+   - `openkodo_researcher.py` / `openkodo_client.py` call OpenKodo's
+     OpenAI-compatible REST API (`https://api.openkodo.ai/v1`, model
+     `deepseek-v4.1-flash-1214`). Auth comes from `OPENKODO_API_KEY` or
+     `~/.config/openkodo/config.json`. OpenKodo has no server-side web-search
+     tool, so live research uses the client-side Exa tool (`EXA_API_KEY`);
+     without it the chain fails over cleanly to the opencode agent.
+   - `opencode` runs the bundled [`opencode-harness`](opencode_harness/) CLI
+     agent, which performs its own web research.
+   - `openrouter_researcher.py` calls OpenRouter's REST API with
+     `OPENROUTER_API_KEY` and the `openrouter:web_search` server tool.
    Other backends: `opencode-go` (same REST shape), `openai-compatible` (any
-   OpenAI-compatible endpoint, using client-side
-   [Exa](https://docs.exa.ai/) web search via `EXA_API_KEY`), and `opencode`
-   (the bundled [`opencode-harness`](docs/opencode-harness/) CLI agent).
-   Multiple backends can be chained as a primary/secondary fallback
-   (`ai_fallback_backends=`). The response is parsed back into a
-   `ResearchResult`.
+   OpenAI-compatible endpoint, using client-side Exa web search), and
+   `opencode`. Multiple backends can be chained explicitly as a
+   primary/secondary fallback (`ai_fallback_backends=`). The response is
+   parsed back into a `ResearchResult`.
 
 4. **Result** — `pipeline.py`'s `Pipeline.check_spotify_url()` /
    `.check_youtube_url()` / `.check_file()` return a `CopyrightCheckResult`
@@ -92,14 +99,13 @@ build re-extracts its whole bundle to a temp directory on **every** launch,
 which makes warm startup slow (~17s on macOS). The onedir launcher starts in
 well under a second.
 
-The default AI backend is the OpenRouter REST API, so the only thing you need
-is an OpenRouter key: export `OPENROUTER_API_KEY`. Other backends are
+The default AI backend chain is **OpenKodo → opencode → OpenRouter**. OpenKodo
+reads `OPENKODO_API_KEY` or `~/.config/openkodo/config.json`; opencode uses the
+`opencode` CLI agent; OpenRouter needs `OPENROUTER_API_KEY`. Other backends are
 `--ai-backend opencode-go`, `--ai-backend openai-compatible` (needs
 `OPENAI_COMPAT_API_KEY`/`OPENAI_COMPAT_MODEL` plus `EXA_API_KEY` for web
-search), or `--ai-backend opencode` (the `opencode` CLI agent, downloaded via
-the official installer into `~/.opencode/bin` on first run). Add
-`--fallback-ai-backend BACKEND` (repeatable) to fail over to a secondary
-endpoint.
+search), or `--ai-backend opencode`. Add `--fallback-ai-backend BACKEND`
+(repeatable) to override the fallback chain.
 
 Checksums are published next to the archives in the release (`SHA256SUMS`).
 
@@ -113,11 +119,11 @@ CI/release pipeline — see [the binaries user guide](docs/binaries.md).
 pip install -e .     # or: uv pip install -e .
 ```
 
-The default AI backend calls OpenRouter directly and needs `OPENROUTER_API_KEY`.
-The `opencode_harness` package is vendored for the optional
-`--ai-backend opencode` path; using it requires the `opencode` CLI binary on
-`PATH` (checked at `AIResearcher` construction), or a running `opencode serve`
-via `--opencode-server`.
+The default AI backend chain is OpenKodo (primary) → opencode → OpenRouter.
+OpenKodo reads `OPENKODO_API_KEY` or `~/.config/openkodo/config.json`.
+The `opencode_harness` package is vendored for the `opencode` fallback; using
+it requires the `opencode` CLI binary on `PATH` (checked at `AIResearcher`
+construction), or a running `opencode serve` via `--opencode-server`.
 
 ## Caching
 
@@ -144,11 +150,11 @@ legally current.
 ```python
 from music_copyright_checker import Pipeline
 
-pipeline = Pipeline()  # OpenRouter backend, model openrouter/free (needs OPENROUTER_API_KEY)
+pipeline = Pipeline()  # OpenKodo -> opencode -> OpenRouter fallback chain
 
-# Fail over to other endpoints if the primary fails:
-# pipeline = Pipeline(ai_backend="openrouter", ai_fallback_backends=["opencode-go", "openai-compatible"],
-#                     openai_compatible_model="gpt-4.1-mini")
+# Override the chain if needed:
+# pipeline = Pipeline(ai_backend="openkodo",
+#                     ai_fallback_backends=["opencode", "openrouter"])
 
 result = pipeline.check_spotify_url("https://open.spotify.com/track/6rqhFgbbKwnb9MLmUQDhG6")
 print(result.to_dict())
@@ -335,7 +341,16 @@ Only public HTTP/HTTPS URLs are accepted, with a 100 MB download limit.
     ],
     "usage_assessment": {
       "video_verdict": "clearance_required",
-      "social_media_verdict": "clearance_required",
+      "social_media_verdict": "permitted_with_conditions",
+      "social_media_commercial_verdict": "clearance_required",
+      "social_media_risk": "medium",
+      "social_media_platforms": {
+        "youtube": {"verdict": "permitted_with_conditions", "enforcement_risk": "medium", "notes": "Credit the artist; no Content ID registration."},
+        "tiktok": {"verdict": "potentially_usable_with_platform_license", "enforcement_risk": "medium", "notes": "Only via TikTok Commercial Music Library for business accounts."},
+        "instagram": {"verdict": "clearance_required", "enforcement_risk": "high", "notes": "No general permission found."},
+        "facebook": {"verdict": "clearance_required", "enforcement_risk": "high", "notes": "No general permission found."}
+      },
+      "social_media_requirements": ["Credit the rights holder", "Personal/non-commercial use only", "Do not use in ads or brand accounts"],
       "reality_tv_verdict": "clearance_required",
       "sync_license_required": true,
       "master_license_required": true,
@@ -362,6 +377,8 @@ music_copyright_checker/
 ├── renderdragon_source.py  # RenderDragon music-link build/resolve + normalization
 ├── file_source.py       # local audio file tag extraction (mutagen)
 ├── prompts.py            # the licensing-research prompt template
+├── openkodo_client.py    # OpenKodo OpenAI-compatible client (default primary)
+├── openkodo_researcher.py  # OpenKodo backend
 ├── openrouter_client.py  # OpenAI-compatible REST client (server tool or Exa tool loop)
 ├── openrouter_researcher.py  # OpenRouter backend (prompt -> research + parsing)
 ├── opencode_go_client.py      # OpenCode Go REST backend (Cloudflare headers)
@@ -410,3 +427,13 @@ docs/opencode-harness/         # reference docs for the vendored opencode-harnes
   while searching, and to flag disagreement between sources in `warnings`
   rather than silently picking one. Treat `matches[].confidence` as a signal,
   not a guarantee — this is research assistance, not a legal opinion.
+- Social-media assessment is platform-aware and conservative: the research
+  separates YouTube/Shorts, TikTok, Instagram, and Facebook verdicts and
+  enforcement risk, distinguishes personal creator use from commercial/brand
+  use (`social_media_commercial_verdict`), and never treats a platform music
+  library, Content ID claim behavior, or other creators' usage as general
+  permission. Deterministic pipeline guards downgrade contradictory
+  `free_to_use` social verdicts when sync/master licences are required, when
+  the track belongs to a paid subscription library, or when a major-label
+  catalogue has no explicit permission evidence, and always return stable
+  per-platform entries.

@@ -55,6 +55,10 @@ _LABEL_RE = re.compile(r"Provided to YouTube by\s+(?P<label>[^\r\n]+)", re.IGNOR
 # platform mechanism. Kept deliberately broad; the AI corroborates the match.
 _LICENSE_STATEMENT_RE = re.compile(
     r"royalt(?:y|ies)[\s-]?free|free\s+to\s+use|free\s+for\s+use|free\s+to\s+(?:stream|monetize|reuse|use)|"
+    r"free\s+(?:for|on)\s+social\s+media|"
+    r"(?:use|allowed|permitted|ok(?:ay)?)\s+(?:this\s+)?(?:track|song|audio|music)?\s*(?:on|in)\s+"
+    r"(?:social\s+media|tiktok|reels|shorts)|"
+    r"(?:social\s+media|ugc|user[\s-]generated\s+content|fan\s+content)\s+(?:use\s+)?(?:is\s+)?(?:allowed|permitted|ok(?:ay)?)|"
     r"copyright[\s-]?free|no\s+copyright|creative\s+commons|cc[\s-]?by|public\s+domain|"
     r"use\s+in\s+your\s+(?:videos?|streams?|content)|for\s+credited\s+(?:cover|remix)",
     re.IGNORECASE,

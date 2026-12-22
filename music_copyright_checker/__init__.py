@@ -28,6 +28,7 @@ from .errors import (
     MusicCheckerError,
     OpenCodeGoError,
     OpenAICompatibleError,
+    OpenKodoError,
     OpenRouterError,
     RenderDragonAPIError,
     RenderDragonLookupError,
@@ -37,6 +38,8 @@ from .errors import (
 )
 from .exa_search import ExaSearchClient
 from .fallback_researcher import FallbackResearcher
+from .openkodo_client import OpenKodoClient
+from .openkodo_researcher import OpenKodoResearcher
 from .openrouter_client import OpenRouterClient
 from .openrouter_researcher import OpenRouterResearcher
 from .opencode_go_client import OpenCodeGoClient
@@ -51,6 +54,7 @@ from .models import (
     FileMetadata,
     LicenseMatch,
     LookupRequest,
+    PlatformAssessment,
     ResearchResult,
     ResearchSource,
     TrackCredits,
@@ -78,6 +82,8 @@ __all__ = [
     "renderdragon_identity",
     "is_allowlisted_source",
     "to_raw_github_url",
+    "OpenKodoClient",
+    "OpenKodoResearcher",
     "OpenRouterClient",
     "OpenRouterResearcher",
     "OpenCodeGoClient",
@@ -93,6 +99,7 @@ __all__ = [
     "FileMetadata",
     "LicenseMatch",
     "LookupRequest",
+    "PlatformAssessment",
     "ResearchResult",
     "ResearchSource",
     "UsageAssessment",
@@ -110,6 +117,7 @@ __all__ = [
     "FileMetadataError",
     "AIResearchError",
     "AIResponseParseError",
+    "OpenKodoError",
     "OpenRouterError",
     "OpenCodeGoError",
     "OpenAICompatibleError",
@@ -117,4 +125,4 @@ __all__ = [
     "AllBackendsFailedError",
 ]
 
-__version__ = "0.4.2"
+__version__ = "0.5.0"

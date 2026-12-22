@@ -6,13 +6,16 @@ and any of them can be chained as a primary/secondary fallback:
 
 | Backend | Value | Transport | Default model | Needs |
 | --- | --- | --- | --- | --- |
-| **OpenRouter** (default) | `openrouter` | Direct HTTPS REST call to `openrouter.ai` | `openrouter/free` | `OPENROUTER_API_KEY` |
+| **OpenKodo** (default primary) | `openkodo` | Direct HTTPS REST call to `api.openkodo.ai` | `deepseek-v4.1-flash-1214` | `OPENKODO_API_KEY` or `~/.config/openkodo/config.json`, plus `EXA_API_KEY` for live web search |
+| **OpenRouter** (default fallback #2) | `openrouter` | Direct HTTPS REST call to `openrouter.ai` | `openrouter/free` | `OPENROUTER_API_KEY` |
 | **OpenCode Go** | `opencode-go` | Direct HTTPS REST call to `opencode.ai/zen/go` | `mimo-v2.5` | `OPENCODE_GO_API_KEY` |
-| **OpenAI-compatible** | `openai-compatible` | Direct HTTPS REST call to any OpenAI-compatible endpoint | none (must be set) | `OPENAI_COMPAT_API_KEY` + model |
-| **opencode** | `opencode` | Local `opencode` CLI agent via the vendored `opencode_harness` | `opencode-go/mimo-v2.5` | `opencode` binary + provider auth |
+| **OpenAI-compatible** | `openai-compatible` | Direct HTTPS REST call to any OpenAI-compatible endpoint | none (must be set) | `OPENAI_COMPAT_API_KEY` + model + `EXA_API_KEY` (search) |
+| **opencode** (default fallback #1) | `opencode` | Local `opencode` CLI agent via the vendored `opencode_harness` | `opencode-go/mimo-v2.5` | `opencode` binary + provider auth |
 
-All produce the same `ResearchResult`, so `Pipeline.check_*()` and the JSON
-response contract are identical regardless of backend.
+The default chain is **`openkodo` → `opencode` → `openrouter`** (OpenKodo
+primary, opencode then OpenRouter fallbacks). Every backend produces the same
+`ResearchResult`, so `Pipeline.check_*()` and the JSON response contract are
+identical regardless of backend.
 
 ---
 
@@ -28,6 +31,9 @@ response contract are identical regardless of backend.
    - **OpenRouter / OpenCode Go** — one `POST /chat/completions` with the
      `openrouter:web_search` server tool enabled, so the model can search the
      live web itself.
+   - **OpenKodo** — OpenAI-compatible `POST /chat/completions`, but OpenKodo
+     does not implement the OpenRouter server search tool, so it uses the
+     client-side `web_search` function tool backed by Exa (§2d).
    - **OpenAI-compatible** — `POST /chat/completions` with a client-side
      `web_search` function tool; when the model calls it, the pipeline queries
      Exa and feeds the results back (see §2d).
@@ -39,9 +45,43 @@ response contract are identical regardless of backend.
 
 ---
 
-## 2. OpenRouter backend (default)
+## 2. OpenKodo backend (default)
 
-### 2.1 Get and configure a key
+OpenKodo is the default primary backend. It exposes an OpenAI-compatible
+chat-completions API (plus Responses and Anthropic Messages surfaces; this
+package uses chat completions).
+
+```bash
+export OPENKODO_API_KEY=ok_live_...
+export EXA_API_KEY=...            # required for live web search on OpenKodo
+```
+
+- Auth resolution order: `openkodo_api_key=...`, then `OPENKODO_API_KEY`, then
+  `"api_key"` in `~/.config/openkodo/config.json` (override the config path
+  with `OPENKODO_CONFIG_PATH`).
+- Base URL defaults to `https://api.openkodo.ai/v1`; override with
+  `OPENKODO_BASE_URL`, `"base_url"` in the config file, or
+  `openkodo_base_url=...`. A missing `/v1` suffix is added automatically.
+- Default model is `deepseek-v4.1-flash-1214`. Override with `--model`,
+  `ai_model=`, or `OPENKODO_MODEL`. Other OpenKodo models such as
+  `muse-ember-1.1` and `deepseek-v4.1-flash-economy` returned HTTP 402
+  `wallet_required` during testing; check your account's model access before
+  switching.
+- Default timeout is 300s; requests ask for up to 8000 output tokens.
+- OpenKodo has no `openrouter:web_search` server tool. With `auto` search it
+  uses the client-side Exa tool (§2d): the model calls `web_search`, the
+  pipeline queries Exa and feeds results back. If `EXA_API_KEY` is missing,
+  OpenKodo fails fast and the default chain falls back to `opencode`.
+- Errors are raised as `OpenKodoError`; 401/403 responses name
+  `OPENKODO_API_KEY`.
+
+Because OpenKodo is the default primary, the default fallback chain is
+`["openkodo", "opencode", "openrouter"]`. Pass `ai_fallback_backends=[]` (or an
+explicit list) to change it.
+
+### 2a. OpenRouter backend (default fallback)
+
+#### Get and configure a key
 
 1. Create an API key at <https://openrouter.ai/keys>.
 2. Export it, or put it in a `.env` file (see §5):
@@ -52,7 +92,7 @@ export OPENROUTER_API_KEY=sk-or-...
 
 No key is ever hardcoded in the repo.
 
-### 2.2 Model selection
+#### Model selection
 
 The default model is `openrouter/free`, OpenRouter's free model router. It
 picks a free, **tool-capable** model per request and reports which one actually
@@ -70,7 +110,7 @@ Free variants exist with a `:free` suffix (e.g. `meta-llama/llama-3.2-3b-instruc
 Free models can be slower or rate-limited; if research quality/latency matters,
 pin a specific model.
 
-### 2.3 Request shape
+#### Request shape
 
 The client sends an OpenAI-compatible chat completion:
 
@@ -90,7 +130,7 @@ when/how often to search and OpenRouter executes it server-side — there is no
 client-side tool loop to implement. Set `openrouter_web_search=False` to
 disable it (not recommended for licensing research).
 
-### 2.4 Reliability
+#### Reliability
 
 - Reads `usage.cost` and token counts; surfaces them in `ai_meta`.
 - Retries transient failures (`408, 409, 429, 500, 502, 503, 504` and
@@ -183,7 +223,10 @@ falls back to each configured endpoint in order when one fails (missing key,
 401/403, rate limit, timeout, bad response).
 
 ```python
-# Python: OpenRouter primary, OpenCode Go then a generic endpoint as fallbacks
+# Default: OpenKodo primary, opencode then OpenRouter fallbacks
+pipeline = Pipeline()
+
+# Python: explicit chain, e.g. OpenRouter primary + OpenCode Go + generic endpoint
 pipeline = Pipeline(
     ai_backend="openrouter",
     ai_fallback_backends=["opencode-go", "openai-compatible"],
@@ -193,12 +236,11 @@ pipeline = Pipeline(
 ```
 
 ```bash
-# CLI / server: repeat the flag for a longer chain
+# CLI / server: repeat the flag for a longer chain (overrides the default chain)
 music-copyright-checker --youtube-url "..." \
-  --ai-backend openrouter \
-  --fallback-ai-backend opencode-go \
-  --fallback-ai-backend openai-compatible \
-  --openai-compatible-model gpt-4.1-mini
+  --ai-backend openkodo \
+  --fallback-ai-backend opencode \
+  --fallback-ai-backend openrouter
 ```
 
 `ai_meta` records the outcome:
@@ -218,10 +260,12 @@ so a fallback result is never served as if the primary produced it.
 
 ---
 
-## 3. opencode backend (optional)
+## 3. opencode backend (default fallback #1)
 
-Use this to keep the previous behaviour (a local coding agent with its own
-browser/search tools).
+Uses a local coding agent with its own browser/search tools. It is the first
+fallback in the default chain, so binaries may auto-download it when OpenKodo
+fails; pass `--no-auto-install` if you want the fallback to fail instead of
+downloading.
 
 ```bash
 --ai-backend opencode --model opencode-go/mimo-v2.5
@@ -243,10 +287,15 @@ browser/search tools).
 ```python
 from music_copyright_checker import Pipeline
 
-# OpenRouter (default)
-pipeline = Pipeline()                       # ai_backend="openrouter", model="openrouter/free"
-pipeline = Pipeline(ai_model="anthropic/claude-sonnet-4.5")
-pipeline = Pipeline(openrouter_api_key="sk-or-...")  # else OPENROUTER_API_KEY / .env
+# Default chain: OpenKodo -> opencode -> OpenRouter
+pipeline = Pipeline()
+pipeline = Pipeline(ai_model="deepseek-v4.1-flash-1214")  # OpenKodo model override
+pipeline = Pipeline(openkodo_api_key="ok_live_...")       # else OPENKODO_API_KEY / config / .env
+
+# OpenRouter alone (or as primary with fallbacks)
+pipeline = Pipeline(ai_backend="openrouter")               # model="openrouter/free"
+pipeline = Pipeline(ai_backend="openrouter", ai_model="anthropic/claude-sonnet-4.5")
+pipeline = Pipeline(ai_backend="openrouter", openrouter_api_key="sk-or-...")
 
 # OpenCode Go (OpenRouter-compatible endpoint; needs OPENCODE_GO_API_KEY)
 pipeline = Pipeline(ai_backend="opencode-go")                 # model="mimo-v2.5"
@@ -263,14 +312,18 @@ Relevant `Pipeline` parameters:
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `ai_backend` | `"openrouter"` | Primary backend: `"openrouter"`, `"opencode-go"`, `"openai-compatible"`, or `"opencode"` |
-| `ai_fallback_backends` | `None` | Ordered secondary backends tried if the primary fails |
+| `ai_backend` | `"openkodo"` | Primary backend: `"openkodo"`, `"openrouter"`, `"opencode-go"`, `"openai-compatible"`, or `"opencode"` |
+| `ai_fallback_backends` | `["opencode", "openrouter"]` for OpenKodo, else `[]` | Ordered secondary backends tried if the primary fails |
 | `ai_model` | backend default | Model override for the primary backend |
 | `ai_models` | `None` | Per-backend model overrides, e.g. `{"opencode-go": "mimo-v2.5-pro"}` |
 | `web_search_backend` | `"auto"` | `"auto"`, `"server"`, `"exa"`, or `"none"` |
 | `exa_api_key` | `None` | Falls back to `EXA_API_KEY` / `.env` |
 | `exa_base_url` | `https://api.exa.ai` | Exa API base URL |
 | `exa_timeout` | `30.0` | Exa search timeout (seconds) |
+| `openkodo_api_key` | `None` | Falls back to `OPENKODO_API_KEY`, then `~/.config/openkodo/config.json` |
+| `openkodo_base_url` | `https://api.openkodo.ai/v1` | OpenKodo API base URL (also config `base_url` / `OPENKODO_BASE_URL`) |
+| `openkodo_web_search` | `True` | Allow Exa-backed web search on this backend |
+| `openkodo_timeout` | `300.0` | Per-request timeout (seconds) |
 | `openrouter_api_key` | `None` | Falls back to `OPENROUTER_API_KEY` / `.env` |
 | `openrouter_base_url` | `https://openrouter.ai/api/v1` | API base URL |
 | `openrouter_web_search` | `True` | Allow web search on this backend |
@@ -294,7 +347,9 @@ The legacy `opencode_*` parameters (`opencode_server`, `opencode_binary`,
 ### CLI / server
 
 ```bash
-# CLI
+# CLI (default chain: OpenKodo -> opencode -> OpenRouter)
+music-copyright-checker --youtube-url "https://www.youtube.com/watch?v=..."
+music-copyright-checker --youtube-url "https://www.youtube.com/watch?v=..." --ai-backend openkodo --model deepseek-v4.1-flash-1214
 music-copyright-checker --youtube-url "https://www.youtube.com/watch?v=..." --ai-backend openrouter --model openrouter/free
 music-copyright-checker --spotify-url spotify:track:xxxx --ai-backend opencode-go --model mimo-v2.5
 music-copyright-checker --spotify-url spotify:track:xxxx --ai-backend openai-compatible --model gpt-4.1-mini
@@ -306,8 +361,8 @@ music-copyright-checker-server --host 127.0.0.1 --port 8080 --ai-backend opencod
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--ai-backend` | `openrouter` | Primary backend (`openrouter`, `opencode-go`, `openai-compatible`, `opencode`) |
-| `--fallback-ai-backend` | — | Secondary backend; repeat for a longer chain |
+| `--ai-backend` | `openkodo` | Primary backend (`openkodo`, `openrouter`, `opencode-go`, `openai-compatible`, `opencode`) |
+| `--fallback-ai-backend` | `opencode` then `openrouter` | Secondary backend; repeat for a longer chain (overrides the default chain) |
 | `--model` | backend default | Model override for the primary backend |
 | `--search-backend` | `auto` | `auto`, `server`, `exa`, or `none` |
 | `--openai-compatible-base-url` | `OPENAI_COMPAT_BASE_URL` | Base URL for the OpenAI-compatible backend |
@@ -336,6 +391,7 @@ Looked up in order:
 Example `.env` (git-ignored — never commit it):
 
 ```dotenv
+OPENKODO_API_KEY=ok_live_...
 OPENROUTER_API_KEY=sk-or-...
 OPENCODE_GO_API_KEY=...
 # Generic OpenAI-compatible backend (optional)
@@ -351,12 +407,12 @@ YOUTUBE_API_KEY=AIza...
 
 ## 6. Response metadata
 
-Every result carries `ai_meta`. For OpenRouter it looks like:
+Every result carries `ai_meta`. For OpenKodo it looks like:
 
 ```json
 {
-  "mode": "openrouter",
-  "model": "inclusionai/ling-3.0-flash-fin:free",
+  "mode": "openkodo",
+  "model": "deepseek-v4.1-flash-1214",
   "session": "gen-...",
   "cost": 0.0,
   "tokens": { "input": 3216, "output": 1613, "total": 33481, "reasoning": 604 },
@@ -365,8 +421,9 @@ Every result carries `ai_meta`. For OpenRouter it looks like:
 }
 ```
 
-`mode` distinguishes the backend. `model` is the model that actually served the
-request (for the free router this differs from the requested `openrouter/free`).
+`mode` distinguishes the backend (`openkodo`, `process` for opencode,
+`openrouter`, etc.). `model` is the model that actually served the request (for
+the OpenRouter free router this differs from the requested `openrouter/free`).
 When a fallback chain is configured, `provider`, `fallback_used`,
 `fallback_attempts`, and `fallback_failures` are added (see §2e).
 
@@ -387,6 +444,9 @@ primary's. `refresh=true` (JSON) or `--refresh` (CLI) bypasses the cache.
 
 | Symptom | Cause / fix |
 | --- | --- |
+| `OpenKodo API key is not configured` | Set `OPENKODO_API_KEY`, add `"api_key"` to `~/.config/openkodo/config.json`, or pass `openkodo_api_key=`. |
+| `OpenKodo request failed (401/403)` | Bad/expired key, or the account has no credit for the selected model. Check your OpenKodo account. |
+| OpenKodo fails immediately and opencode starts downloading | `EXA_API_KEY` is missing, so OpenKodo cannot do live web search; the default chain falls back to `opencode`. Set `EXA_API_KEY` (or `--search-backend none` to research without search on OpenKodo). |
 | `OpenRouter API key is not configured` | Set `OPENROUTER_API_KEY` or pass `openrouter_api_key=`. Fails in ~1s. |
 | `OpenRouter rejected the API key (401/403)` | Bad/expired key, or no credit on the account. Check <https://openrouter.ai/keys>. |
 | `OpenRouter returned an empty completion` | The routed free model returned nothing; retry or pin a specific model. |
@@ -402,15 +462,16 @@ primary's. `refresh=true` (JSON) or `--refresh` (CLI) bypasses the cache.
 
 > The old opencode subprocess backend could occasionally stall for a long time
 > while producing no streamed output. That failure mode does **not** apply to
-> the OpenRouter backend, which is a single HTTP request bounded by
-> `openrouter_timeout`.
+> the REST backends, which are single HTTP requests bounded by their per-backend
+> timeouts (`openkodo_timeout`, `openrouter_timeout`).
 
 ---
 
 ## 9. Security
 
-- Keep `OPENROUTER_API_KEY`, `OPENCODE_GO_API_KEY`, `OPENAI_COMPAT_API_KEY`,
-  `EXA_API_KEY` (and `YOUTUBE_API_KEY`) server-side only; never send them from a
-  browser client.
+- Keep `OPENKODO_API_KEY`, `OPENROUTER_API_KEY`, `OPENCODE_GO_API_KEY`,
+  `OPENAI_COMPAT_API_KEY`, `EXA_API_KEY` (and `YOUTUBE_API_KEY`) server-side
+  only; never send them from a browser client. Do not commit
+  `~/.config/openkodo/config.json`.
 - The repo ships no keys; `.env` is git-ignored.
 - Rotate any key that has been pasted into a chat, screenshot, or commit.

@@ -15,7 +15,17 @@ import re
 from typing import Any, Dict, Optional
 
 from .errors import AIResearchError, AIResponseParseError
-from .models import LicenseMatch, LookupRequest, ResearchResult, ResearchSource, UsageAssessment
+from .models import (
+    LicenseMatch,
+    LookupRequest,
+    ResearchResult,
+    ResearchSource,
+    UsageAssessment,
+    _normalized_risk,
+    _normalized_verdict,
+    _short_list,
+    platform_assessments_from_dict,
+)
 from .prompts import build_research_prompt
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
@@ -160,6 +170,16 @@ def parse_research_response(text: str) -> ResearchResult:
             creator_declared_license=_text(usage.get("creator_declared_license"), limit=300),
             platform_exception=_text(usage.get("platform_exception"), limit=300),
             caveats=_text_list(usage.get("caveats"), limit=5),
+            social_media_risk=_normalized_risk(usage.get("social_media_risk")),
+            social_media_commercial_verdict=_normalized_verdict(
+                usage.get("social_media_commercial_verdict")
+            ),
+            social_media_platforms=platform_assessments_from_dict(
+                usage.get("social_media_platforms")
+            ),
+            social_media_requirements=_text_list(
+                usage.get("social_media_requirements"), limit=5, item_limit=240
+            ),
         ),
         official_licensing_contacts=_text_list(data.get("official_licensing_contacts"), limit=5),
         warnings=_text_list(data.get("warnings")),

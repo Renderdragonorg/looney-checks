@@ -11,7 +11,7 @@ client
   -> POST /check
   -> source identification (Spotify / YouTube / local file)
   -> metadata and credits normalization
-  -> AI licensing research (OpenRouter by default; opencode optional)
+  -> AI licensing research (OpenKodo by default; opencode, then OpenRouter fallback)
   -> structured JSON response
 ```
 
@@ -55,20 +55,27 @@ The server requires:
 
 - Python 3.9 or newer
 - the dependencies from `pyproject.toml`
-- an `OPENROUTER_API_KEY` for the default backend
+- an OpenKodo key (`OPENKODO_API_KEY` or `~/.config/openkodo/config.json`)
+  for the default primary backend
+- `EXA_API_KEY` for live web search on OpenKodo (without it the default chain
+  falls back to `opencode`)
+- optionally `OPENROUTER_API_KEY` for the OpenRouter fallback, and an
+  authenticated `opencode` CLI for the first fallback
 
-Check the key before starting:
+Check keys before starting:
 
 ```bash
-export OPENROUTER_API_KEY=sk-or-...
+export OPENKODO_API_KEY=ok_live_...
+export EXA_API_KEY=...
+export OPENROUTER_API_KEY=sk-or-...   # optional fallback
 ```
 
-The default backend is OpenRouter with the free model router (`openrouter/free`).
-The server accepts other backends with `--ai-backend`
-(`opencode-go`, `openai-compatible`, or `opencode`), a different model with
-`--model`, and failover endpoints with `--fallback-ai-backend` (repeatable), but
-the structured response contract remains the same. See the
-[AI backends guide](ai-backends.md).
+The default chain is **OpenKodo → opencode → OpenRouter**, with OpenKodo model
+`deepseek-v4.1-flash-1214`. The server accepts other backends with
+`--ai-backend` (`openkodo`, `openrouter`, `opencode-go`, `openai-compatible`,
+or `opencode`), a different model with `--model`, and failover endpoints with
+`--fallback-ai-backend` (repeatable), but the structured response contract
+remains the same. See the [AI backends guide](ai-backends.md).
 
 ## 2. Start the Server
 
@@ -78,8 +85,6 @@ For local development:
 uv run music-copyright-checker-server \
   --host 127.0.0.1 \
   --port 8080 \
-  --ai-backend openrouter \
-  --model openrouter/free \
   --timeout 300
 ```
 
@@ -89,8 +94,6 @@ For a server reachable from another machine on the LAN:
 uv run music-copyright-checker-server \
   --host 0.0.0.0 \
   --port 8090 \
-  --ai-backend openrouter \
-  --model openrouter/free \
   --timeout 300
 ```
 
@@ -136,7 +139,7 @@ The included service uses:
 - `Restart=always` to recover from process failures
 - `RestartSec=10` to avoid a tight restart loop
 - `WorkingDirectory=%h/music_copyright_checker`
-- `openrouter/free` (OpenRouter backend; key from `~/.config/music-copyright-checker.env`)
+- default OpenKodo → opencode → OpenRouter chain (`deepseek-v4.1-flash-1214` primary; keys from `~/.config/music-copyright-checker.env`)
 - port `8090`
 
 For the service to start after reboot without an interactive login, user
@@ -163,7 +166,7 @@ Example response:
 {
   "status": "ok",
   "service": "music-copyright-checker",
-  "ai_model": "openrouter/free"
+  "ai_model": "deepseek-v4.1-flash-1214"
 }
 ```
 
@@ -435,7 +438,10 @@ The `research` object contains:
 - `summary`: concise final finding
 - `matches`: rights-holder, publisher, label, confidence, and evidence links
 - `sources`: exact URLs and the claims they support
-- `usage_assessment`: separate online-video, social-media, and reality-TV guidance
+- `usage_assessment`: separate online-video, social-media, and reality-TV guidance,
+  plus `social_media_commercial_verdict`, `social_media_risk`,
+  `social_media_platforms` (YouTube, TikTok, Instagram, Facebook with
+  `verdict`/`enforcement_risk`/`notes`), and `social_media_requirements`
 - `official_licensing_contacts`: verified licensing URLs when found
 - `warnings`: uncertainty and rights-clearance caveats
 
@@ -450,9 +456,11 @@ renderUsage(result.research.usage_assessment);
 renderWarnings(result.research.warnings);
 ```
 
-Treat `video_verdict` and `reality_tv_verdict` as research guidance, not a
-legal opinion. A Content ID claim, monetization split, or platform music
-library entry is not automatically permission for general use.
+Treat `video_verdict`, `social_media_verdict`, `social_media_commercial_verdict`,
+`social_media_platforms[].verdict`, and `reality_tv_verdict` as research
+guidance, not a legal opinion. A Content ID claim, monetization split, or
+platform music library entry is not automatically permission for general use.
+Personal creator use and business/brand/ad use are assessed separately.
 
 ## 11. Error Handling
 

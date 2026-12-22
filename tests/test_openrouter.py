@@ -201,17 +201,10 @@ class TestOpenRouterResearcher(unittest.TestCase):
 
 
 class TestPipelineBackendSelection(unittest.TestCase):
-    def test_openrouter_is_default_backend(self):
-        pipeline = Pipeline(run_ai_research=False, cache_enabled=False)
-        try:
-            self.assertEqual(pipeline._ai_backend, "openrouter")
-            self.assertEqual(pipeline._ai_model, "openrouter/free")
-        finally:
-            if pipeline._cache is not None:
-                pipeline._cache.clear()
-
     def test_openrouter_backend_builds_openrouter_researcher(self):
-        pipeline = Pipeline(cache_enabled=False)
+        pipeline = Pipeline(ai_backend="openrouter", cache_enabled=False)
+        self.assertEqual(pipeline._ai_backend, "openrouter")
+        self.assertEqual(pipeline._ai_model, "openrouter/free")
         self.assertIsInstance(pipeline._ai, OpenRouterResearcher)
 
     def test_opencode_backend_still_available(self):

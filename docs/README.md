@@ -8,13 +8,14 @@ Guides for the music copyright checker backend.
 | --- | --- |
 | [Server API implementation guide](server-api.md) | Running the JSON server and calling `/check`, `/youtube/search`, `/jobs`, `/docs`, `/health` |
 | [Downloadable binaries](binaries.md) | Prebuilt binaries, first-run setup, CLI flags, embedding, CI/release |
-| [AI backends](ai-backends.md) | OpenRouter, OpenCode Go, OpenAI-compatible, and opencode backends; Exa web search, AI fallback chains, keys, models, `.env`, troubleshooting |
+| [AI backends](ai-backends.md) | OpenKodo (default), opencode, OpenRouter, OpenCode Go, and OpenAI-compatible backends; Exa web search, AI fallback chains, keys, models, `.env`, troubleshooting |
 | [YouTube Data API v3 source](youtube-source.md) | Getting/configuring a key, accepted inputs, normalized fields, quota, examples |
 
 ## Release notes
 
 | Guide | What it covers |
 | --- | --- |
+| [v0.5.0 release notes](changes-v0.5.0.md) | Social-media copyright standards, per-platform fields and guards; OpenKodo primary chain (OpenKodo → opencode → OpenRouter) |
 | [v0.4.1 release notes](changes-v0.4.1.md) | RenderDragon resource repo moved to the `Renderdragonorg` GitHub org |
 | [v0.4.0 release notes](changes-v0.4.0.md) | RenderDragon music-link source; `audio_url`/`renderdragon_id` fields |
 | [v0.3.7 release notes](changes-v0.3.7.md) | Creator-declared licences from video comments; `free_to_use` verdicts |
@@ -33,8 +34,10 @@ Guides for the music copyright checker backend.
 ## Quick start
 
 ```bash
-# 1. Configure keys (or use a .env file)
-export OPENROUTER_API_KEY=sk-or-...
+# 1. Configure keys (or use a .env file / ~/.config/openkodo/config.json)
+export OPENKODO_API_KEY=ok_live_...
+export EXA_API_KEY=...
+export OPENROUTER_API_KEY=sk-or-...   # OpenRouter fallback
 export YOUTUBE_API_KEY=AIza...
 
 # 2. Run a check
@@ -51,6 +54,6 @@ Request flow:
 ```text
 source (Spotify / YouTube / RenderDragon / file)
   -> normalized TrackMetadata + TrackCredits
-  -> AI licensing research (OpenRouter by default)
+  -> AI licensing research (OpenKodo by default; opencode then OpenRouter fallback)
   -> structured JSON (request + research + ai_meta)
 ```

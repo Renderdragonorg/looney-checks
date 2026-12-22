@@ -2,10 +2,12 @@
 
 The project ships prebuilt, self-contained **onedir** archives for every major
 platform. An archive replaces the Python package: it bundles the app and its
-Python dependencies. The default AI backend calls the OpenRouter REST API
-directly (set `OPENROUTER_API_KEY`), so no Python, no `pip`, no virtualenv, and
-no build step are required. The optional `--ai-backend opencode` path downloads
-the `opencode` CLI on first run using the official installer.
+Python dependencies. The default AI chain is **OpenKodo → opencode →
+OpenRouter**: OpenKodo is a direct REST call (`OPENKODO_API_KEY` or
+`~/.config/openkodo/config.json`, plus `EXA_API_KEY` for live web search);
+OpenRouter is a direct REST fallback (`OPENROUTER_API_KEY`). The `opencode`
+fallback downloads the `opencode` CLI on first run using the official
+installer. No Python, no `pip`, no virtualenv, and no build step are required.
 
 > **Why an archive and not a single file?** A PyInstaller *onefile* binary
 > re-extracts its entire bundle to a temp directory on every launch, and macOS
@@ -78,16 +80,18 @@ pip package's `music-copyright-checker-server` entry point.
 
 ## 2. First run
 
-The default backend needs only `OPENROUTER_API_KEY`:
+The default chain is OpenKodo → opencode → OpenRouter:
 
 ```bash
-export OPENROUTER_API_KEY=sk-or-...        # or put it in the service env file
+export OPENKODO_API_KEY=ok_live_...        # or ~/.config/openkodo/config.json
+export EXA_API_KEY=...                     # live web search for OpenKodo
+export OPENROUTER_API_KEY=sk-or-...        # optional fallback #2
 ```
 
-With the default `--ai-backend openrouter`, no local agent is installed. The
-optional `--ai-backend opencode` path does **not** bundle the `opencode` agent —
-that is a separate, ~60 MB, independently-updating distribution. On the first
-opencode AI run, the binary looks for `opencode` in this order:
+The `opencode` fallback is a separate, ~60 MB, independently-updating
+distribution and is **not** bundled. With the default chain, if OpenKodo
+fails (for example because `EXA_API_KEY` is missing), the binary looks for
+`opencode` in this order:
 
 1. an explicit path you passed with `--opencode-binary`;
 2. the `PATH`;
@@ -114,8 +118,9 @@ opencode models                    # list models usable by this binary
 ```
 
 Disable the auto-download with `--no-auto-install` on the CLI or server (it
-then errors clearly if opencode is missing). The default OpenRouter backend
-ignores all of this.
+then errors clearly and continues to the OpenRouter fallback if it is
+configured). Selecting `--ai-backend openrouter` as the primary skips local
+agents entirely.
 
 ---
 
@@ -138,17 +143,20 @@ ignores all of this.
 # Force fresh research instead of using the cache
 ./music-copyright-checker --spotify-url spotify:track:xxxx --refresh
 
-# Choose a different model (default backend: OpenRouter free router)
-./music-copyright-checker --spotify-url spotify:track:xxxx --model openrouter/free
+# Choose a different model (default backend: OpenKodo)
+./music-copyright-checker --spotify-url spotify:track:xxxx --model deepseek-v4.1-flash-1214
 
-# Use the opencode CLI agent instead of the OpenRouter API
+# Use the OpenRouter API only (skip the default OpenKodo -> opencode -> OpenRouter chain)
+./music-copyright-checker --ai-backend openrouter --model openrouter/free
+
+# Use the opencode CLI agent only
 ./music-copyright-checker --ai-backend opencode --model opencode-go/mimo-v2.5
 
 # Talk to a running `opencode serve` (opencode backend only)
 ./music-copyright-checker --spotify-url spotify:track:xxxx --ai-backend opencode --opencode-server http://127.0.0.1:4096
 
-# Fail over to a secondary backend (repeat --fallback-ai-backend for a chain)
-./music-copyright-checker --spotify-url spotify:track:xxxx --ai-backend openrouter --fallback-ai-backend opencode-go
+# Override the fallback chain (repeat --fallback-ai-backend for a longer chain)
+./music-copyright-checker --spotify-url spotify:track:xxxx --ai-backend openkodo --fallback-ai-backend opencode --fallback-ai-backend openrouter
 ```
 
 Full flag list (`./music-copyright-checker --help`):
@@ -158,9 +166,9 @@ Full flag list (`./music-copyright-checker --help`):
 | `--spotify-url` | — | Spotify track URL, URI, or bare id (mutually exclusive with the other sources) |
 | `--youtube-url` | — | YouTube Data API v3 video URL, bare 11-char id, or search query (set `YOUTUBE_API_KEY`) |
 | `--file` | — | Path to a local audio file |
-| `--ai-backend` | `openrouter` | Primary AI backend: `openrouter`, `opencode-go`, `openai-compatible`, or `opencode` |
-| `--fallback-ai-backend` | — | Secondary backend tried if the primary fails (repeatable) |
-| `--model` | `openrouter/free` | Model override for the primary backend |
+| `--ai-backend` | `openkodo` | Primary AI backend: `openkodo`, `openrouter`, `opencode-go`, `openai-compatible`, or `opencode` |
+| `--fallback-ai-backend` | `opencode` then `openrouter` | Secondary backend tried if the primary fails; repeat for a longer chain (overrides the default chain) |
+| `--model` | backend default | Model override for the primary backend (`deepseek-v4.1-flash-1214` for OpenKodo) |
 | `--search-backend` | `auto` | Web search: `auto`, `server`, `exa`, or `none` |
 | `--openai-compatible-base-url` | `OPENAI_COMPAT_BASE_URL` | Base URL for the OpenAI-compatible backend |
 | `--openai-compatible-model` | `OPENAI_COMPAT_MODEL` | Model for the OpenAI-compatible backend |
@@ -211,9 +219,9 @@ proxy/Cloudflare where request timeouts force async processing.
 | --- | --- | --- |
 | `--host` | `127.0.0.1` | Bind address |
 | `--port` | `8080` | Bind port |
-| `--ai-backend` | `openrouter` | Primary AI backend: `openrouter`, `opencode-go`, `openai-compatible`, or `opencode` |
-| `--fallback-ai-backend` | — | Secondary backend tried if the primary fails (repeatable) |
-| `--model` | `openrouter/free` | AI model override for the primary backend |
+| `--ai-backend` | `openkodo` | Primary AI backend: `openkodo`, `openrouter`, `opencode-go`, `openai-compatible`, or `opencode` |
+| `--fallback-ai-backend` | `opencode` then `openrouter` | Secondary backend tried if the primary fails; repeat for a longer chain (overrides the default chain) |
+| `--model` | backend default | AI model override for the primary backend (`deepseek-v4.1-flash-1214` for OpenKodo) |
 | `--search-backend` | `auto` | Web search: `auto`, `server`, `exa`, or `none` |
 | `--openai-compatible-base-url` | `OPENAI_COMPAT_BASE_URL` | Base URL for the OpenAI-compatible backend |
 | `--openai-compatible-model` | `OPENAI_COMPAT_MODEL` | Model for the OpenAI-compatible backend |

@@ -6,12 +6,12 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=%h/music_copyright_checker
-ExecStart=%h/.local/bin/uv run --offline music-copyright-checker-server --host 0.0.0.0 --port 8090 --ai-backend openrouter --model openrouter/free --timeout 300
+ExecStart=%h/.local/bin/uv run --offline music-copyright-checker-server --host 0.0.0.0 --port 8090 --ai-backend openkodo --timeout 300
 Restart=always
 RestartSec=10
 Environment=PYTHONUNBUFFERED=1
 Environment=MUSIC_CHECKER_CACHE_PATH=%h/.cache/music-copyright-checker/cache.sqlite3
-# Set OPENROUTER_API_KEY (used by the default OpenRouter backend):
+# Set OPENKODO_API_KEY, EXA_API_KEY and OPENROUTER_API_KEY (default chain OpenKodo -> opencode -> OpenRouter):
 EnvironmentFile=-%h/.config/music-copyright-checker.env
 
 [Install]

@@ -194,6 +194,18 @@ class ResearchSource:
 
 
 @dataclass
+class PlatformAssessment:
+    """Per-platform social-media guidance for one service."""
+
+    verdict: str = "unknown"
+    enforcement_risk: str = "unknown"  # "low" | "medium" | "high" | "unknown"
+    notes: Optional[str] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return _asdict(self)
+
+
+@dataclass
 class UsageAssessment:
     """Practical clearance guidance, not a legal opinion."""
 
@@ -205,6 +217,13 @@ class UsageAssessment:
     creator_declared_license: Optional[str] = None
     platform_exception: Optional[str] = None
     caveats: List[str] = field(default_factory=list)
+    # Social-media-specific standards: risk of claims/strikes/takedowns,
+    # commercial/brand-account use, per-platform verdicts, and practical steps
+    # needed to avoid trouble on social platforms.
+    social_media_risk: str = "unknown"  # "low" | "medium" | "high" | "unknown"
+    social_media_commercial_verdict: str = "unknown"
+    social_media_platforms: Dict[str, PlatformAssessment] = field(default_factory=dict)
+    social_media_requirements: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return _asdict(self)
@@ -334,6 +353,69 @@ def file_metadata_from_dict(data: Dict[str, Any], *, path: str) -> FileMetadata:
     )
 
 
+_SOCIAL_PLATFORMS = ("youtube", "tiktok", "instagram", "facebook")
+_VERDICTS = {
+    "free_to_use",
+    "permitted_with_conditions",
+    "clearance_required",
+    "potentially_usable_with_platform_license",
+    "likely_not_permitted_without_permission",
+    "unknown",
+}
+_RISK_LEVELS = {"low", "medium", "high", "unknown"}
+
+
+def _normalized_verdict(value: Any, default: str = "unknown") -> str:
+    if isinstance(value, str):
+        cleaned = value.strip().lower()
+        if cleaned in _VERDICTS:
+            return cleaned
+    return default
+
+
+def _normalized_risk(value: Any, default: str = "unknown") -> str:
+    if isinstance(value, str):
+        cleaned = value.strip().lower()
+        if cleaned in _RISK_LEVELS:
+            return cleaned
+    return default
+
+
+def platform_assessments_from_dict(data: Any) -> Dict[str, PlatformAssessment]:
+    """Restore per-platform social-media assessments, dropping malformed entries."""
+    if not isinstance(data, dict):
+        return {}
+    platforms: Dict[str, PlatformAssessment] = {}
+    for raw_name, item in data.items():
+        name = str(raw_name).strip().lower()
+        if not name:
+            continue
+        if isinstance(item, str):
+            platforms[name] = PlatformAssessment(verdict=_normalized_verdict(item))
+            continue
+        if not isinstance(item, dict):
+            continue
+        notes = item.get("notes")
+        platforms[name] = PlatformAssessment(
+            verdict=_normalized_verdict(item.get("verdict")),
+            enforcement_risk=_normalized_risk(item.get("enforcement_risk")),
+            notes=notes.strip() if isinstance(notes, str) and notes.strip() else None,
+        )
+    return platforms
+
+
+def _short_list(value: Any, limit: int) -> List[str]:
+    if not isinstance(value, list):
+        return []
+    out: List[str] = []
+    for item in value:
+        if isinstance(item, str) and item.strip() and item.strip() not in out:
+            out.append(item.strip())
+        if len(out) >= limit:
+            break
+    return out
+
+
 def research_result_from_dict(data: Dict[str, Any]) -> ResearchResult:
     matches = [
         LicenseMatch(**item)
@@ -355,6 +437,16 @@ def research_result_from_dict(data: Dict[str, Any]) -> ResearchResult:
         creator_declared_license=usage_data.get("creator_declared_license"),
         platform_exception=usage_data.get("platform_exception"),
         caveats=list(usage_data.get("caveats") or []),
+        social_media_risk=_normalized_risk(usage_data.get("social_media_risk")),
+        social_media_commercial_verdict=_normalized_verdict(
+            usage_data.get("social_media_commercial_verdict")
+        ),
+        social_media_platforms=platform_assessments_from_dict(
+            usage_data.get("social_media_platforms")
+        ),
+        social_media_requirements=_short_list(
+            usage_data.get("social_media_requirements"), 5
+        ),
     )
     return ResearchResult(
         status=data.get("status", "not_found"),

@@ -8,8 +8,9 @@ Typical usage::
 
     from music_copyright_checker import Pipeline
 
-    # Default backend is OpenRouter (needs OPENROUTER_API_KEY); pass
-    # ai_backend="opencode" to use the opencode CLI agent instead.
+    # Default chain is OpenKodo (primary) -> opencode (fallback) ->
+    # OpenRouter (fallback). OpenKodo reads OPENKODO_API_KEY or
+    # ~/.config/openkodo/config.json; pass ai_backend="..."/model overrides to change it.
     pipeline = Pipeline()
 
     result = pipeline.check_spotify_url("https://open.spotify.com/track/....")
@@ -37,6 +38,11 @@ from .openrouter_client import (
     DEFAULT_OPENROUTER_TIMEOUT,
 )
 from .openrouter_researcher import OpenRouterResearcher
+from .openkodo_client import (
+    DEFAULT_OPENKODO_MODEL,
+    DEFAULT_OPENKODO_TIMEOUT,
+)
+from .openkodo_researcher import OpenKodoResearcher
 from .opencode_go_client import (
     DEFAULT_OPENCODE_GO_BASE_URL,
     DEFAULT_OPENCODE_GO_MODEL,
@@ -69,6 +75,7 @@ from .models import (
     Credit,
     CopyrightCheckResult,
     LookupRequest,
+    PlatformAssessment,
     TrackCredits,
     TrackMetadata,
     file_metadata_from_dict,
@@ -142,12 +149,157 @@ def _guard_subscription_library_result(result: "CopyrightCheckResult") -> None:
     for attr in ("video_verdict", "social_media_verdict", "reality_tv_verdict"):
         if getattr(assessment, attr) == "free_to_use":
             setattr(assessment, attr, "clearance_required")
+    if assessment.social_media_commercial_verdict == "free_to_use":
+        assessment.social_media_commercial_verdict = "clearance_required"
+    for platform in assessment.social_media_platforms.values():
+        if platform.verdict == "free_to_use":
+            platform.verdict = "clearance_required"
+        if platform.enforcement_risk == "low":
+            platform.enforcement_risk = "high"
+    if assessment.social_media_risk in {"low", "unknown"}:
+        assessment.social_media_risk = "high"
     caveat = (
         f"{library} is a paid subscription library: its catalog is only cleared "
         "for creators with an active subscription, so this track is not free to use."
     )
     if caveat not in assessment.caveats:
         assessment.caveats.append(caveat)
+
+
+_SOCIAL_PLATFORM_NAMES = ("youtube", "tiktok", "instagram", "facebook")
+_RISK_ORDER = {"unknown": 0, "low": 1, "medium": 2, "high": 3}
+
+
+def _raise_risk(current: str, floor: str) -> str:
+    if _RISK_ORDER.get(current, 0) < _RISK_ORDER.get(floor, 0):
+        return floor
+    return current
+
+
+def _guard_social_media_result(result: "CopyrightCheckResult") -> None:
+    """Normalize and tighten social-media assessments against over-permissive output.
+
+    Platform enforcement is stricter than general permission: a track that still
+    needs a sync or master licence cannot be `free_to_use`, business/brand use is
+    at least as strict as personal use, and a clearance-required / restricted
+    verdict cannot carry low enforcement risk. Also fills in missing per-platform
+    entries from the overall social-media verdict so UIs always receive a stable
+    YouTube/TikTok/Instagram/Facebook shape.
+    """
+    assessment = result.research.usage_assessment
+    overall = assessment.social_media_verdict
+
+    # Fill in missing platform entries with the overall verdict/risk.
+    for name in _SOCIAL_PLATFORM_NAMES:
+        if name not in assessment.social_media_platforms:
+            assessment.social_media_platforms[name] = PlatformAssessment(
+                verdict=overall,
+                enforcement_risk=assessment.social_media_risk,
+            )
+
+    needs_clearance = (
+        assessment.sync_license_required is True
+        or assessment.master_license_required is True
+    )
+    if needs_clearance:
+        if overall == "free_to_use":
+            assessment.social_media_verdict = "clearance_required"
+            overall = "clearance_required"
+        if assessment.social_media_commercial_verdict == "free_to_use":
+            assessment.social_media_commercial_verdict = "clearance_required"
+        for platform in assessment.social_media_platforms.values():
+            if platform.verdict == "free_to_use":
+                platform.verdict = "clearance_required"
+        caveat = (
+            "A sync and/or master licence is still required, so this track is not "
+            "free to use on social media."
+        )
+        if caveat not in assessment.caveats and len(assessment.caveats) < 5:
+            assessment.caveats.append(caveat)
+
+    # Commercial/brand use is stricter than general/personal social use.
+    if (
+        overall != "free_to_use"
+        and assessment.social_media_commercial_verdict == "free_to_use"
+    ):
+        assessment.social_media_commercial_verdict = "clearance_required"
+        caveat = (
+            "Commercial/brand or monetized social-media use needs separate clearance."
+        )
+        if caveat not in assessment.caveats and len(assessment.caveats) < 5:
+            assessment.caveats.append(caveat)
+
+    # When general social-media use needs clearance, no platform can remain
+    # unconditionally free (a platform library is not free_to_use).
+    if overall in {"clearance_required", "likely_not_permitted_without_permission"}:
+        for platform in assessment.social_media_platforms.values():
+            if platform.verdict == "free_to_use":
+                platform.verdict = "clearance_required"
+
+    # Restrictive verdicts cannot claim low risk of claims/strikes.
+    restrictive = {"clearance_required", "likely_not_permitted_without_permission"}
+    if overall in restrictive or assessment.social_media_commercial_verdict in restrictive:
+        assessment.social_media_risk = _raise_risk(assessment.social_media_risk, "high")
+    for platform in assessment.social_media_platforms.values():
+        if platform.verdict in restrictive:
+            platform.enforcement_risk = _raise_risk(platform.enforcement_risk, "high")
+        if platform.verdict == "free_to_use" and platform.enforcement_risk == "high":
+            # A high-risk platform should not be presented as unconditionally free.
+            platform.verdict = "clearance_required"
+
+
+def _guard_known_strict_labels(result: "CopyrightCheckResult") -> None:
+    """Raise social-media risk for well-known strict major-label catalogues.
+
+    Major labels generally allow some UGC/fan use but enforce claims aggressively
+    and require clearance for commercial/brand use. This does not override an
+    explicit verified creator declaration; it only prevents a `free_to_use`
+    social verdict when the track is clearly on a major label without one.
+    """
+    if result.research.usage_assessment.creator_declared_license:
+        return
+    assessment = result.research.usage_assessment
+    texts = [result.request.track.label or ""]
+    for match in result.research.matches:
+        texts.extend([match.label, match.publisher, match.rights_holder])
+        evidence = f"{match.license_type or ''} {match.notes or ''}".lower()
+        if re.search(
+            r"free to use|royalty[\s-]?free|public domain|creative commons|"
+            r"permitted|allowed|fan content|ugc|social media (?:use|policy|licen[cs]e)",
+            evidence,
+        ):
+            return
+    strict = False
+    for text in texts:
+        lowered = (text or "").lower()
+        if re.search(
+            r"\b(universal music|umg|sony music|warner music|wmg|emi|atlantic records|"
+            r"columbia records|interscope|capitol records|republic records|rca records)\b",
+            lowered,
+        ):
+            strict = True
+            break
+    if not strict:
+        return
+    assessment.social_media_risk = _raise_risk(assessment.social_media_risk, "high")
+    if assessment.social_media_commercial_verdict == "free_to_use":
+        assessment.social_media_commercial_verdict = "clearance_required"
+    if assessment.social_media_verdict == "free_to_use":
+        assessment.social_media_verdict = "clearance_required"
+        caveat = (
+            "Major-label catalogue without explicit permission evidence: expect "
+            "Content ID claims or takedowns, so clearance is required."
+        )
+        if caveat not in assessment.caveats and len(assessment.caveats) < 5:
+            assessment.caveats.append(caveat)
+    for platform in assessment.social_media_platforms.values():
+        if platform.verdict == "free_to_use":
+            platform.verdict = "clearance_required"
+            platform.enforcement_risk = _raise_risk(platform.enforcement_risk, "high")
+            if not platform.notes:
+                platform.notes = "Major-label catalogue: expect Content ID claims; keep proof of any licence."
+        else:
+            platform.enforcement_risk = _raise_risk(platform.enforcement_risk, "high")
 
 
 class Pipeline:
@@ -161,8 +313,9 @@ class Pipeline:
         # YouTube Data API v3
         youtube_api_key: Optional[str] = None,
         # AI backend selection
-        ai_backend: str = "openrouter",  # primary backend (see _VALID_AI_BACKENDS)
-        ai_fallback_backends: Optional[Sequence[str]] = None,  # tried in order if primary fails
+        ai_backend: str = "openkodo",  # primary backend (see _VALID_AI_BACKENDS)
+        ai_fallback_backends: Optional[Sequence[str]] = None,  # tried in order if primary fails;
+        # defaults to ["opencode", "openrouter"] for the default OpenKodo primary
         ai_model: Optional[str] = None,  # override the primary backend's default model
         ai_models: Optional[Mapping[str, str]] = None,  # per-backend model overrides
         # Web search
@@ -170,7 +323,12 @@ class Pipeline:
         exa_api_key: Optional[str] = None,
         exa_base_url: str = DEFAULT_EXA_BASE_URL,
         exa_timeout: Optional[float] = None,
-        # AI / OpenRouter direct REST (default backend)
+        # AI / OpenKodo direct REST (default primary backend)
+        openkodo_api_key: Optional[str] = None,
+        openkodo_base_url: Optional[str] = None,
+        openkodo_web_search: bool = True,
+        openkodo_timeout: float = DEFAULT_OPENKODO_TIMEOUT,
+        # AI / OpenRouter direct REST (fallback backend)
         openrouter_api_key: Optional[str] = None,
         openrouter_base_url: str = DEFAULT_OPENROUTER_BASE_URL,
         openrouter_web_search: bool = True,
@@ -212,12 +370,23 @@ class Pipeline:
         self._ai_backend = ai_backend
         self._ai_model_override = ai_model
         self._ai_models: Dict[str, str] = {str(k): str(v) for k, v in (ai_models or {}).items()}
-        fallback_backends = [str(backend) for backend in (ai_fallback_backends or [])]
+        if ai_fallback_backends is None:
+            fallback_backends = (
+                ["opencode", "openrouter"] if ai_backend == "openkodo" else []
+            )
+        else:
+            fallback_backends = [str(backend) for backend in ai_fallback_backends]
         self._ai_backends = [ai_backend, *fallback_backends]
         invalid = [backend for backend in self._ai_backends if backend not in self._VALID_AI_BACKENDS]
         if invalid:
             allowed = ", ".join(sorted(self._VALID_AI_BACKENDS))
             raise ValueError(f"ai_backend/ai_fallback_backends must be one of: {allowed}.")
+        # De-duplicate while preserving order so a fallback never repeats the primary.
+        deduped: list[str] = []
+        for backend in self._ai_backends:
+            if backend not in deduped:
+                deduped.append(backend)
+        self._ai_backends = deduped
 
         # Web search config shared by every REST backend.
         self._web_search_backend = web_search_backend
@@ -226,6 +395,10 @@ class Pipeline:
         self._exa_timeout = exa_timeout
 
         # Per-backend connection settings.
+        self._openkodo_api_key = openkodo_api_key
+        self._openkodo_base_url = openkodo_base_url
+        self._openkodo_web_search = openkodo_web_search
+        self._openkodo_timeout = openkodo_timeout
         self._openrouter_api_key = openrouter_api_key
         self._openrouter_base_url = openrouter_base_url
         self._openrouter_web_search = openrouter_web_search
@@ -271,9 +444,11 @@ class Pipeline:
 
     # -- AI backend construction ---------------------------------------
 
-    _VALID_AI_BACKENDS = {"openrouter", "opencode-go", "openai-compatible", "opencode"}
+    _VALID_AI_BACKENDS = {"openkodo", "openrouter", "opencode-go", "openai-compatible", "opencode"}
 
     def _default_model_for(self, backend: str) -> str:
+        if backend == "openkodo":
+            return os.environ.get("OPENKODO_MODEL") or DEFAULT_OPENKODO_MODEL
         if backend == "openrouter":
             return DEFAULT_OPENROUTER_MODEL
         if backend == "opencode-go":
@@ -298,6 +473,15 @@ class Pipeline:
             "exa_base_url": self._exa_base_url,
             "exa_timeout": self._exa_timeout,
         }
+        if backend == "openkodo":
+            return OpenKodoResearcher(
+                api_key=self._openkodo_api_key,
+                base_url=self._openkodo_base_url,
+                model=model or DEFAULT_OPENKODO_MODEL,
+                timeout=self._openkodo_timeout,
+                web_search=self._openkodo_web_search,
+                **shared,
+            )
         if backend == "openrouter":
             return OpenRouterResearcher(
                 api_key=self._openrouter_api_key,
@@ -671,6 +855,8 @@ class Pipeline:
         ai_meta["metadata_cache_hit"] = metadata_cache_hit
         result = CopyrightCheckResult(request=request, research=research_result, ai_meta=ai_meta)
         _guard_subscription_library_result(result)
+        _guard_social_media_result(result)
+        _guard_known_strict_labels(result)
         if progress:
             progress("complete", "Copyright and licensing research finished.")
         return result

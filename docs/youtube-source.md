@@ -153,7 +153,7 @@ the real rights research.
 ```python
 from music_copyright_checker import Pipeline
 
-pipeline = Pipeline()  # OpenRouter backend; YOUTUBE_API_KEY from env/.env
+pipeline = Pipeline()  # OpenKodo -> opencode -> OpenRouter chain; YOUTUBE_API_KEY from env/.env
 result = pipeline.check_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
 print(result.to_dict())
 
@@ -210,7 +210,7 @@ The response uses the same shape as the Spotify path, with
     }
   },
   "research": { "status": "complete", "matches": [], "sources": [] },
-  "ai_meta": { "mode": "openrouter", "model": "openrouter/free" }
+  "ai_meta": { "mode": "openkodo", "model": "deepseek-v4.1-flash-1214" }
 }
 ```
 

@@ -63,6 +63,14 @@ class OpenCodeGoError(AIResearchError):
     """
 
 
+class OpenKodoError(AIResearchError):
+    """Raised when the direct OpenKodo API research step fails.
+
+    Subclasses :class:`AIResearchError` so callers that already handle the AI
+    research step keep working unchanged.
+    """
+
+
 class OpenAICompatibleError(AIResearchError):
     """Raised when a generic OpenAI-compatible chat-completions backend fails."""
 

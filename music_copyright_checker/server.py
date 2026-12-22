@@ -22,6 +22,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .ai_researcher import DEFAULT_OPENCODE_MODEL, DEFAULT_OPENCODE_TIMEOUT
 from .errors import MusicCheckerError
+from .openkodo_client import DEFAULT_OPENKODO_MODEL, DEFAULT_OPENKODO_TIMEOUT
 from .openrouter_client import DEFAULT_OPENROUTER_MODEL, DEFAULT_OPENROUTER_TIMEOUT
 from .opencode_go_client import DEFAULT_OPENCODE_GO_MODEL, DEFAULT_OPENCODE_GO_TIMEOUT
 from .openai_compatible_client import DEFAULT_OPENAI_COMPAT_TIMEOUT
@@ -246,6 +247,15 @@ def _docs_payload(model: Optional[str], *, jobs_enabled: bool = False) -> Dict[s
                     "usage_assessment": {
                         "video_verdict": "online-video clearance guidance",
                         "social_media_verdict": "YouTube/TikTok/Instagram/Facebook guidance",
+                        "social_media_commercial_verdict": "business/brand/ads/monetized social use guidance",
+                        "social_media_risk": "low | medium | high | unknown claim/strike/takedown risk",
+                        "social_media_platforms": {
+                            "youtube": {"verdict": "...", "enforcement_risk": "...", "notes": "..."},
+                            "tiktok": {"verdict": "...", "enforcement_risk": "...", "notes": "..."},
+                            "instagram": {"verdict": "...", "enforcement_risk": "...", "notes": "..."},
+                            "facebook": {"verdict": "...", "enforcement_risk": "...", "notes": "..."},
+                        },
+                        "social_media_requirements": "practical conditions to avoid claims/strikes",
                         "reality_tv_verdict": "reality-TV clearance guidance",
                         "sync_license_required": "composition clearance flag",
                         "master_license_required": "recording clearance flag",
@@ -329,12 +339,16 @@ def _docs_payload(model: Optional[str], *, jobs_enabled: bool = False) -> Dict[s
         {
             "step": 1,
             "title": "Install",
-            "commands": ["uv sync --extra dev", "export OPENROUTER_API_KEY=sk-or-..."],
+            "commands": [
+                "uv sync --extra dev",
+                "export OPENKODO_API_KEY=...   # or ~/.config/openkodo/config.json",
+                "export OPENROUTER_API_KEY=... # fallback",
+            ],
         },
         {
             "step": 2,
             "title": "Start",
-            "command": "uv run music-copyright-checker-server --host 127.0.0.1 --port 8080 --ai-backend openrouter --model openrouter/free --timeout 300",
+            "command": "uv run music-copyright-checker-server --host 127.0.0.1 --port 8080 --ai-backend openkodo --timeout 300",
         },
         {
             "step": 3,
@@ -452,7 +466,7 @@ def _docs_payload(model: Optional[str], *, jobs_enabled: bool = False) -> Dict[s
             "Bind to 127.0.0.1 for local-only clients.",
             "Protect the port with a firewall or authenticated reverse proxy when binding to 0.0.0.0.",
             "Server-local file paths are read with the service account's permissions.",
-            "Keep OPENROUTER_API_KEY / OpenCode provider credentials on the server, never in browser requests.",
+            "Keep provider credentials (OPENKODO_API_KEY, OPENROUTER_API_KEY, etc.) on the server, never in browser requests.",
         ],
     }
 
@@ -801,25 +815,27 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--port", type=int, default=8080, help="Bind port (default: 8080).")
     parser.add_argument(
         "--ai-backend",
-        choices=("openrouter", "opencode-go", "openai-compatible", "opencode"),
-        default="openrouter",
-        help="Primary AI backend: OpenRouter REST API (default), OpenCode Go REST API, "
+        choices=("openkodo", "openrouter", "opencode-go", "openai-compatible", "opencode"),
+        default="openkodo",
+        help="Primary AI backend: OpenKodo REST API (default), OpenRouter REST API, OpenCode Go REST API, "
         "a generic OpenAI-compatible endpoint, or the opencode CLI agent.",
     )
     parser.add_argument(
         "--fallback-ai-backend",
         dest="fallback_ai_backends",
         action="append",
-        choices=("openrouter", "opencode-go", "openai-compatible", "opencode"),
+        choices=("openkodo", "openrouter", "opencode-go", "openai-compatible", "opencode"),
         default=None,
         metavar="BACKEND",
-        help="Secondary AI backend tried if the primary fails. Repeat for a longer chain.",
+        help="Secondary AI backend tried if the primary fails. Repeat for a longer chain. "
+        "Defaults to opencode then openrouter when the primary is openkodo.",
     )
     parser.add_argument(
         "--model",
         default=None,
         help=(
-            "Model override for the primary backend. OpenRouter default: "
+            "Model override for the primary backend. OpenKodo default: "
+            f"{DEFAULT_OPENKODO_MODEL}; OpenRouter default: "
             f"{DEFAULT_OPENROUTER_MODEL}; OpenCode Go default: {DEFAULT_OPENCODE_GO_MODEL}; "
             f"opencode default: {DEFAULT_OPENCODE_MODEL}."
         ),
@@ -860,7 +876,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     timeout = args.timeout
     if timeout is None:
-        if args.ai_backend == "openrouter":
+        if args.ai_backend == "openkodo":
+            timeout = DEFAULT_OPENKODO_TIMEOUT
+        elif args.ai_backend == "openrouter":
             timeout = DEFAULT_OPENROUTER_TIMEOUT
         elif args.ai_backend == "opencode-go":
             timeout = DEFAULT_OPENCODE_GO_TIMEOUT
@@ -869,6 +887,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         else:
             timeout = DEFAULT_OPENCODE_TIMEOUT
     effective_model = args.model or {
+        "openkodo": DEFAULT_OPENKODO_MODEL,
         "openrouter": DEFAULT_OPENROUTER_MODEL,
         "opencode-go": DEFAULT_OPENCODE_GO_MODEL,
         "openai-compatible": args.openai_compatible_model or os.environ.get("OPENAI_COMPAT_MODEL") or "",
@@ -887,6 +906,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         opencode_server=args.opencode_server,
         opencode_binary=args.opencode_binary,
         opencode_timeout=timeout,
+        openkodo_timeout=timeout,
         openrouter_timeout=timeout,
         opencode_go_timeout=timeout,
         run_ai_research=not args.no_ai,

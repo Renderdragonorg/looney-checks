@@ -171,8 +171,17 @@ class TestFallbackResearcher(unittest.TestCase):
 
 class TestPipelineFallback(unittest.TestCase):
     def test_single_backend_is_not_wrapped(self):
-        pipeline = Pipeline(cache_enabled=False)
+        pipeline = Pipeline(ai_backend="openrouter", cache_enabled=False)
         self.assertFalse(isinstance(pipeline._ai, FallbackResearcher))
+
+    def test_default_chain_is_openkodo_then_opencode_then_openrouter(self):
+        pipeline = Pipeline(cache_enabled=False)
+        self.assertIsInstance(pipeline._ai, FallbackResearcher)
+        self.assertEqual(
+            [type(r).__name__ for r in pipeline._ai.researchers],
+            ["OpenKodoResearcher", "AIResearcher", "OpenRouterResearcher"],
+        )
+        self.assertEqual(pipeline._ai_model, "deepseek-v4.1-flash-1214")
 
     def test_fallback_backends_build_chain(self):
         pipeline = Pipeline(

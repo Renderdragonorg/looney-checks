@@ -16,12 +16,13 @@ import sys
 
 from .errors import MusicCheckerError
 from .ai_researcher import DEFAULT_OPENCODE_MODEL, DEFAULT_OPENCODE_TIMEOUT
+from .openkodo_client import DEFAULT_OPENKODO_MODEL, DEFAULT_OPENKODO_TIMEOUT
 from .openrouter_client import DEFAULT_OPENROUTER_MODEL, DEFAULT_OPENROUTER_TIMEOUT
 from .opencode_go_client import DEFAULT_OPENCODE_GO_MODEL, DEFAULT_OPENCODE_GO_TIMEOUT
 from .openai_compatible_client import DEFAULT_OPENAI_COMPAT_TIMEOUT
 from .pipeline import Pipeline
 
-AI_BACKENDS = ("openrouter", "opencode-go", "openai-compatible", "opencode")
+AI_BACKENDS = ("openkodo", "openrouter", "opencode-go", "openai-compatible", "opencode")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -41,8 +42,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--ai-backend",
         choices=AI_BACKENDS,
-        default="openrouter",
-        help="Primary AI backend: OpenRouter REST API (default), OpenCode Go REST API, "
+        default="openkodo",
+        help="Primary AI backend: OpenKodo REST API (default), OpenRouter REST API, OpenCode Go REST API, "
         "a generic OpenAI-compatible endpoint, or the opencode CLI agent.",
     )
     parser.add_argument(
@@ -52,13 +53,15 @@ def main(argv: list[str] | None = None) -> int:
         choices=AI_BACKENDS,
         default=None,
         metavar="BACKEND",
-        help="Secondary AI backend tried if the primary fails. Repeat for a longer chain.",
+        help="Secondary AI backend tried if the primary fails. Repeat for a longer chain. "
+        "Defaults to opencode then openrouter when the primary is openkodo.",
     )
     parser.add_argument(
         "--model",
         default=None,
         help=(
-            "Model override for the primary backend. OpenRouter default: "
+            "Model override for the primary backend. OpenKodo default: "
+            f"{DEFAULT_OPENKODO_MODEL}; OpenRouter default: "
             f"{DEFAULT_OPENROUTER_MODEL}; OpenCode Go default: {DEFAULT_OPENCODE_GO_MODEL}; "
             f"opencode default: {DEFAULT_OPENCODE_MODEL}."
         ),
@@ -105,7 +108,9 @@ def main(argv: list[str] | None = None) -> int:
 
     timeout = args.timeout
     if timeout is None:
-        if args.ai_backend == "openrouter":
+        if args.ai_backend == "openkodo":
+            timeout = DEFAULT_OPENKODO_TIMEOUT
+        elif args.ai_backend == "openrouter":
             timeout = DEFAULT_OPENROUTER_TIMEOUT
         elif args.ai_backend == "opencode-go":
             timeout = DEFAULT_OPENCODE_GO_TIMEOUT
@@ -126,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         opencode_server=args.opencode_server,
         opencode_binary=args.opencode_binary,
         opencode_timeout=timeout,
+        openkodo_timeout=timeout,
         openrouter_timeout=timeout,
         opencode_go_timeout=timeout,
         run_ai_research=not args.no_ai,
